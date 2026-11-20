@@ -58,12 +58,39 @@ To only refresh symlinks without running Homebrew:
 | App / Tool | Install (`Brewfile`) | Dotfiles Package | Symlink Target | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
 | **Neovim (`nvim` & `kvim`)** | `brew "neovim"` | `nvim/`, `kvim/` | `~/.config/nvim`, `~/.config/kvim`, `~/.local/bin/kvim` | Full Neovim setup with LSP (`pyright`, `ruff`, `texlab`, `tinymist`, `lean.nvim`), auto-following macOS Light/Dark mode. |
-| **Lazygit** | `brew "lazygit"` | `lazygit/` | `~/.config/lazygit` & `~/Library/Application Support/lazygit/config.yml` | Terminal Git UI with `delta` and `difftastic` (`lg` light / `lgd` dark). |
+| **Lazygit** | `brew "lazygit"` | `lazygit/` | `~/.config/lazygit`, macOS config symlink & `~/.local/bin/difft-highlight` | Terminal Git UI with `delta` and structural `difftastic` background highlights. |
 | **nnn** | `brew "nnn"` | `nnn/` | `~/.config/nnn` | Terminal file manager with bookmarks andplugins. |
 | **btop** | `brew "btop"` | `btop/` | `~/.config/btop` | Resource monitor. |
 | **Sioyek** | `/Applications/sioyek.app` | `sioyek/` | `~/Library/Application Support/sioyek/{keys,prefs}_user.config` | Academic PDF viewer with custom keybindings (`w` select rect, `c` add comment, `e` edit, `<D-d>` dark mode). |
 
 ---
+
+## Lazygit Diff Rendering
+
+The canonical config is `lazygit/.config/lazygit/config.yml`. The macOS
+`Library/Application Support/lazygit/config.yml` entry links to that same file,
+so both locations use one configuration.
+
+Launch lazygit with `lg` or `lazygit` and press `|` to cycle between `delta` and
+`difft`. The `difft` renderer uses the tracked `difft-highlight` adapter to give
+changed spans red/green backgrounds with normal text color. Syntax colors are
+disabled. The palette follows lazygit's `gui.colorScheme`; difft still performs
+the structural comparison. This is a local adapter for difft's standard ANSI
+palette, not a native difft feature, and it also highlights changed line numbers.
+
+The existing Stow installer installs the config and executable together.
+The adapter requires Python 3 and `difft` on `PATH`; `~/.local/bin` must also be
+on `PATH` (as configured in `zsh/.zshrc`). To refresh only this package:
+
+```sh
+stow --restow --target="$HOME" lazygit
+```
+
+Run its regression checks from the repository root:
+
+```sh
+python3 -m unittest discover -s tests -p 'test_lazygit.py' -v
+```
 
 ## Post-Install Checklist on a New Mac
 
