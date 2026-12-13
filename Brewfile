@@ -79,6 +79,11 @@ brew "rust"
 brew "ghcup"
 brew "z3"
 
+# C/C++ development
+brew "cmake"
+brew "ninja"
+brew "llvm"
+
 # Communication & Media
 cask "slack"
 cask "signal"

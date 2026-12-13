@@ -39,7 +39,7 @@ if [[ "$STOW_ONLY" -eq 0 ]]; then
             eval "$(/opt/homebrew/bin/brew shellenv)"
         fi
         info "Installing packages from Brewfile..."
-        brew bundle --file="$DOTFILES_DIR/Brewfile" || warn "Some Brewfile items reported warnings; continuing..."
+        brew bundle --file="$DOTFILES_DIR/Brewfile"
         ok "Homebrew packages installed."
     else
         warn "Non-macOS system detected; skipping macOS Brewfile bundle."
@@ -54,6 +54,15 @@ fi
 if [[ -f "$DOTFILES_DIR/.gitmodules" ]]; then
     info "Initializing git submodules..."
     git -C "$DOTFILES_DIR" submodule update --init --recursive
+fi
+
+# Install the shell framework before Stow adds the custom plugins and theme.
+if [[ ! -f "$TARGET_DIR/.oh-my-zsh/oh-my-zsh.sh" ]]; then
+    if [[ -e "$TARGET_DIR/.oh-my-zsh" && -n "$(ls -A "$TARGET_DIR/.oh-my-zsh")" ]]; then
+        warn "Existing ~/.oh-my-zsh is missing oh-my-zsh.sh. Repair the framework and retry."
+        exit 1
+    fi
+    git clone --depth=1 https://github.com/ohmyzsh/ohmyzsh.git "$TARGET_DIR/.oh-my-zsh"
 fi
 
 # 3. Ensure base directories exist so Stow links inside them cleanly
@@ -81,7 +90,6 @@ STOW_PACKAGES=(
     oh-my-zsh
     sioyek
     starship
-    tmux
     wezterm
     zellij
     zsh
@@ -110,7 +118,6 @@ if [[ -L "$TARGET_DIR/.config/zellij" && "$(readlink "$TARGET_DIR/.config/zellij
 fi
 backup_if_real_path ".zshrc"
 backup_if_real_path ".p10k.zsh"
-backup_if_real_path ".tmux.conf"
 backup_if_real_path ".hammerspoon"
 backup_if_real_path ".config/aerospace"
 backup_if_real_path ".config/borders"

@@ -16,7 +16,9 @@ cd ~/02_UnsyncedFiles/dotfiles
 ./install.sh
 ```
 
-To only refresh symlinks without running Homebrew:
+To install only the Homebrew packages, run `./install.sh --brew-only`.
+
+To refresh symlinks without running Homebrew:
 
 ```bash
 ./install.sh --stow-only
@@ -48,9 +50,8 @@ To only refresh symlinks without running Homebrew:
 | :--- | :--- | :--- | :--- | :--- |
 | **WezTerm** | `cask "wezterm"` | `wezterm/` | `~/.config/wezterm` | Primary terminal with Solarized Light/Dark toggle (`Cmd+D`), Zellij passthrough keys, and `Ctrl+Click` / `Ctrl+Shift+O` open-in-Neovim RPC (`nvim_open.lua`). |
 | **Ghostty** | `cask "ghostty"` | `ghostty/` | `~/.config/ghostty` | Fast native macOS terminal with matching Solarized themes and Zellij keybindings. |
-| **Zsh + Oh My Zsh + Powerlevel10k** | Built-in + submodules | `zsh/`, `oh-my-zsh/` | `~/.zshrc`, `~/.p10k.zsh`, `~/.oh-my-zsh/custom` | Shell config, `auto_activate_venv`, `.env` loader, `nnn` cd-on-exit (`n`), cross-env clipboard (`cb`), and `zsh-autosuggestions` / `zsh-syntax-highlighting`. |
+| **Zsh + Oh My Zsh + Powerlevel10k** | System Zsh + framework cloned by installer + submodules | `zsh/`, `oh-my-zsh/` | `~/.zshrc`, `~/.p10k.zsh`, `~/.oh-my-zsh/custom` | Shell config, `auto_activate_venv`, `.env` loader, `nnn` cd-on-exit (`n`), cross-env clipboard (`cb`), and `zsh-autosuggestions` / `zsh-syntax-highlighting`. |
 | **Zellij** | `brew "zellij"` | `zellij/` | `~/.config/zellij` | Terminal workspace multiplexer. |
-| **Tmux** | `brew "tmux"` | `tmux/` | `~/.tmux.conf` | Fallback terminal multiplexer config. |
 | **Starship** | `brew "starship"` | `starship/` | `~/.config/starship` | Cross-shell prompt config. |
 
 ### 3. Editors, Git, CLI & Academic Tools
@@ -61,7 +62,7 @@ To only refresh symlinks without running Homebrew:
 | **Lazygit** | `brew "lazygit"` | `lazygit/` | `~/.config/lazygit` & `~/Library/Application Support/lazygit/config.yml` | Terminal Git UI with `delta` and `difftastic` (`lg` light / `lgd` dark). |
 | **nnn** | `brew "nnn"` | `nnn/` | `~/.config/nnn` | Terminal file manager with bookmarks andplugins. |
 | **btop** | `brew "btop"` | `btop/` | `~/.config/btop` | Resource monitor. |
-| **Sioyek** | `/Applications/sioyek.app` | `sioyek/` | `~/Library/Application Support/sioyek/{keys,prefs}_user.config` | Academic PDF viewer with custom keybindings (`w` select rect, `c` add comment, `e` edit, `<D-d>` dark mode). |
+| **Sioyek** | Manual install (Homebrew cask disabled) | `sioyek/` | `~/Library/Application Support/sioyek/{keys,prefs}_user.config` | Academic PDF viewer with custom keybindings (`w` select rect, `c` add comment, `e` edit, `<D-d>` dark mode). |
 
 ---
 
