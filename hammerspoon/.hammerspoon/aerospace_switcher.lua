@@ -224,9 +224,9 @@ local function parseAerospaceOutput(output)
 end
 
 local FETCH_CMD = string.format([[
-(%s list-workspaces --focused | awk '{print "FOCUSED_WS\t"$0}') &
-(%s list-windows --focused --format 'FOCUSED_WIN	%%{window-id}	%%{workspace}	%%{app-bundle-id}	%%{app-name}	%%{window-title}' 2>/dev/null) &
-(%s list-windows --all --format 'WIN	%%{window-id}	%%{workspace}	%%{app-bundle-id}	%%{app-name}	%%{window-title}' 2>/dev/null) &
+(/usr/bin/perl -e 'alarm 2; exec @ARGV' %s list-workspaces --focused 2>/dev/null | awk '{print "FOCUSED_WS\t"$0}') &
+(/usr/bin/perl -e 'alarm 2; exec @ARGV' %s list-windows --focused --format 'FOCUSED_WIN	%%{window-id}	%%{workspace}	%%{app-bundle-id}	%%{app-name}	%%{window-title}' 2>/dev/null) &
+(/usr/bin/perl -e 'alarm 2; exec @ARGV' %s list-windows --all --format 'WIN	%%{window-id}	%%{workspace}	%%{app-bundle-id}	%%{app-name}	%%{window-title}' 2>/dev/null) &
 wait
 ]], AEROSPACE, AEROSPACE, AEROSPACE)
 
@@ -236,19 +236,100 @@ local function pushStateToWebview(state)
   M.webview:evaluateJavaScript(string.format("window.updateSwitcherState && window.updateSwitcherState(%s);", json))
 end
 
--- Refresh cached state asynchronously
-function M.refreshStateAsync(callback)
-  if M.refreshTask and M.refreshTask:isRunning() then
-    return
+M.refreshGen = 0
+M.refreshCallbacks = {}
+M.refreshStartedAt = 0
+M.refreshTimeoutTimer = nil
+
+local function stopRefreshTask()
+  if M.refreshTimeoutTimer then
+    M.refreshTimeoutTimer:stop()
+    M.refreshTimeoutTimer = nil
   end
-  M.refreshTask = hs.task.new("/bin/sh", function(exitCode, stdOut, stdErr)
+  if M.refreshTask then
+    pcall(function()
+      if M.refreshTask:isRunning() then
+        M.refreshTask:terminate()
+      end
+    end)
     M.refreshTask = nil
-    if exitCode == 0 and stdOut then
+  end
+end
+
+-- Refresh cached state asynchronously (with timeout + generation guard so it can never deadlock)
+function M.refreshStateAsync(callback, force)
+  if callback then
+    table.insert(M.refreshCallbacks, callback)
+  end
+
+  local now = hs.timer.secondsSinceEpoch()
+  if M.refreshTask and M.refreshTask:isRunning() then
+    local elapsed = now - (M.refreshStartedAt or 0)
+    if not force and elapsed < 2.5 then
+      return
+    end
+    if force and elapsed < 0.6 then
+      return
+    end
+    stopRefreshTask()
+  end
+
+  M.refreshGen = M.refreshGen + 1
+  local gen = M.refreshGen
+  M.refreshStartedAt = now
+
+  if M.refreshTimeoutTimer then
+    M.refreshTimeoutTimer:stop()
+    M.refreshTimeoutTimer = nil
+  end
+
+  M.refreshTimeoutTimer = hs.timer.doAfter(2.5, function()
+    if M.refreshGen == gen and M.refreshTask and M.refreshTask:isRunning() then
+      stopRefreshTask()
+      M.refreshCallbacks = {}
+    end
+  end)
+
+  M.refreshTask = hs.task.new("/bin/sh", function(exitCode, stdOut, stdErr)
+    if M.refreshGen ~= gen then return end
+    if M.refreshTimeoutTimer then
+      M.refreshTimeoutTimer:stop()
+      M.refreshTimeoutTimer = nil
+    end
+    M.refreshTask = nil
+
+    local callbacks = M.refreshCallbacks
+    M.refreshCallbacks = {}
+
+    if stdOut and (stdOut:match("FOCUSED_WS\t") or stdOut:match("WIN\t")) then
       M.cachedState = parseAerospaceOutput(stdOut)
-      if callback then callback(M.cachedState) end
+      for _, cb in ipairs(callbacks) do
+        pcall(cb, M.cachedState)
+      end
     end
   end, { "-c", FETCH_CMD })
   M.refreshTask:start()
+end
+
+local function runAerospaceCmd(cmd, onDone)
+  local done = false
+  local task
+  local timer = hs.timer.doAfter(3.0, function()
+    if not done and task then
+      done = true
+      pcall(function()
+        if task:isRunning() then task:terminate() end
+      end)
+    end
+  end)
+  task = hs.task.new("/bin/sh", function()
+    if timer then timer:stop() end
+    if not done then
+      done = true
+      if onDone then onDone() end
+    end
+  end, { "-c", cmd })
+  task:start()
 end
 
 -- Execute an AeroSpace workspace or window action
@@ -277,13 +358,13 @@ function M.performAction(workspace, mode, windowId, keepOpen, focusWindowId)
     else
       cmd = string.format("%s move-node-to-workspace %q", AEROSPACE, tostring(workspace))
     end
-    hs.task.new("/bin/sh", function()
+    runAerospaceCmd(cmd, function()
       M.refreshStateAsync(function(freshState)
         if M.isOpen then
           pushStateToWebview(freshState)
         end
-      end)
-    end, { "-c", cmd }):start()
+      end, true)
+    end)
     if not keepOpen then
       hs.alert.show(string.format("Moved window → Workspace %s", workspace), 0.8)
     end
@@ -299,9 +380,9 @@ function M.performAction(workspace, mode, windowId, keepOpen, focusWindowId)
       cmd = string.format("%s move-node-to-workspace %q && %s workspace %q",
         AEROSPACE, tostring(workspace), AEROSPACE, tostring(workspace))
     end
-    hs.task.new("/bin/sh", function()
-      M.refreshStateAsync()
-    end, { "-c", cmd }):start()
+    runAerospaceCmd(cmd, function()
+      M.refreshStateAsync(nil, true)
+    end)
   elseif mode == "focus_window" and focusWindowId and focusWindowId ~= "" then
     M.close()
     local cmd
@@ -311,9 +392,9 @@ function M.performAction(workspace, mode, windowId, keepOpen, focusWindowId)
     else
       cmd = string.format("%s focus --window-id %s", AEROSPACE, tostring(focusWindowId))
     end
-    hs.task.new("/bin/sh", function()
-      M.refreshStateAsync()
-    end, { "-c", cmd }):start()
+    runAerospaceCmd(cmd, function()
+      M.refreshStateAsync(nil, true)
+    end)
   else
     -- Default: switch workspace (and optionally focus a specific window on it)
     M.close()
@@ -324,9 +405,9 @@ function M.performAction(workspace, mode, windowId, keepOpen, focusWindowId)
     else
       cmd = string.format("%s workspace %q", AEROSPACE, tostring(workspace))
     end
-    hs.task.new("/bin/sh", function()
-      M.refreshStateAsync()
-    end, { "-c", cmd }):start()
+    runAerospaceCmd(cmd, function()
+      M.refreshStateAsync(nil, true)
+    end)
   end
 end
 
@@ -401,6 +482,12 @@ local HTML_TEMPLATE = [=[
     display: flex;
     align-items: center;
     gap: 12px;
+  }
+
+  .hud-center {
+    flex: 1;
+    min-width: 0;
+    justify-content: center;
   }
 
   .mode-group {
@@ -509,7 +596,7 @@ local HTML_TEMPLATE = [=[
     color: #dbeafe;
     font-size: 12.5px;
     font-weight: 600;
-    max-width: 480px;
+    max-width: 680px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1981,8 +2068,16 @@ local HTML_TEMPLATE = [=[
     return `<div class="list-container">${rows}</div>`;
   }
 
+  function defaultPreviewHint() {
+    if (STATE.layout === "radial") {
+      return "Point to focus &nbsp;&middot;&nbsp; L-Drag = Move Win &nbsp;&middot;&nbsp; R-Drag = Move + Go";
+    }
+    return "Click desktop or app to focus &nbsp;&middot;&nbsp; L-Drag = Move Win &nbsp;&middot;&nbsp; R-Drag = Move + Go";
+  }
+
   function render() {
     updateModeUI();
+    setPreviewText(defaultPreviewHint());
 
     document.getElementById("layout-grid").className   = "pill-btn" + (STATE.layout === "grid"   ? " active-layout" : "");
     document.getElementById("layout-radial").className = "pill-btn" + (STATE.layout === "radial" ? " active-layout" : "");
@@ -2363,10 +2458,16 @@ local function ensureWebview()
   local screen = hs.screen.mainScreen():fullFrame()
   M.webview = hs.webview.new(screen, { developerExtrasEnabled = false }, M.userContent)
     :windowStyle({ "borderless", "utility" })
+    :behaviorAsLabels({ "canJoinAllSpaces", "fullScreenAuxiliary", "stationary", "ignoresCycle" })
     :level(hs.drawing.windowLevels.popUpMenu)
     :transparent(true)
     :allowTextEntry(true)
     :shadow(false)
+    :navigationCallback(function(action)
+      if action == "didFinishNavigation" and M.cachedState then
+        pushStateToWebview(M.cachedState)
+      end
+    end)
     :html(HTML_TEMPLATE)
 end
 
@@ -2419,7 +2520,7 @@ function M.show()
     if M.isOpen then
       pushStateToWebview(freshState)
     end
-  end)
+  end, true)
 end
 
 function M.toggle()
@@ -2526,10 +2627,12 @@ M.escTap = hs.eventtap.new({
   return false
 end)
 
--- Single Middle-Click detector
--- Swallows otherMouseDown, otherMouseUp, and otherMouseDragged for middle button (button 2)
--- so middle-clicking opens/closes the switcher cleanly and NEVER triggers a click/paste/tab-close in apps.
-local swallowNextMiddleUp = false
+-- Mouse Buttons 2, 3, 4 detector:
+--   * Button 2 (Middle Click)        -> Toggle AeroSpace Fullscreen Switcher
+--   * Button 4 (Side Forward Button) -> AeroSpace Fullscreen (`aerospace fullscreen`)
+--   * Button 3 (Side Back Button)    -> AeroSpace Float / Tiling toggle (`aerospace layout floating tiling`)
+-- Swallows otherMouseDown, otherMouseUp, and otherMouseDragged for buttons 2, 3, 4
+-- so they never trigger unwanted browser back/forward/paste/tab-close actions in apps.
 
 M.middleClickTap = hs.eventtap.new({
   hs.eventtap.event.types.otherMouseDown,
@@ -2537,22 +2640,34 @@ M.middleClickTap = hs.eventtap.new({
   hs.eventtap.event.types.otherMouseDragged,
 }, function(event)
   local button = event:getProperty(hs.eventtap.event.properties.mouseEventButtonNumber)
-  if button ~= 2 then return false end -- button 2 is Middle Click (0=left, 1=right, 2=middle)
+  if button ~= 2 and button ~= 3 and button ~= 4 then return false end
 
   local evType = event:getType()
 
-  -- Always swallow the middle-button release and drag
-  if evType == hs.eventtap.event.types.otherMouseUp then
-    swallowNextMiddleUp = false
+  -- Always swallow the release and drag for buttons 2, 3, 4
+  if evType == hs.eventtap.event.types.otherMouseUp or evType == hs.eventtap.event.types.otherMouseDragged then
     return true
   end
 
-  if evType == hs.eventtap.event.types.otherMouseDragged then
+  -- Button 4 (Side Forward / Top thumb button): Toggle AeroSpace Fullscreen
+  if button == 4 then
+    if M.isOpen then M.close() end
+    hs.task.new(AEROSPACE, function()
+      M.refreshStateAsync()
+    end, { "fullscreen" }):start()
     return true
   end
 
-  -- otherMouseDown: toggle the switcher on a single middle click!
-  swallowNextMiddleUp = true
+  -- Button 3 (Side Back / Bottom thumb button): Toggle AeroSpace Floating / Tiling
+  if button == 3 then
+    if M.isOpen then M.close() end
+    hs.task.new(AEROSPACE, function()
+      M.refreshStateAsync()
+    end, { "layout", "floating", "tiling" }):start()
+    return true
+  end
+
+  -- Button 2 (Middle Click): toggle the switcher on a single middle click!
   if M.isOpen then
     M.close()
   else
@@ -2567,6 +2682,37 @@ function M.start()
   ensureWebview()
   M.refreshStateAsync()
   M.middleClickTap:start()
+
+  -- Keep eventtaps alive if macOS ever disables them after sleep/wake or high load
+  if not M.tapWatchdog then
+    M.tapWatchdog = hs.timer.doEvery(5, function()
+      if M.middleClickTap and not M.middleClickTap:isEnabled() then
+        M.middleClickTap:start()
+      end
+      if M.isOpen then
+        if M.outsideTap and not M.outsideTap:isEnabled() then M.outsideTap:start() end
+        if M.escTap and not M.escTap:isEnabled() then M.escTap:start() end
+      end
+    end)
+  end
+
+  if not M.caffeinateWatcher then
+    M.caffeinateWatcher = hs.caffeinate.watcher.new(function(event)
+      if event == hs.caffeinate.watcher.systemDidWake or event == hs.caffeinate.watcher.screensDidUnlock then
+        if M.middleClickTap then
+          M.middleClickTap:stop()
+          M.middleClickTap:start()
+        end
+        M.refreshStateAsync()
+      end
+    end)
+    M.caffeinateWatcher:start()
+  end
+
+  -- URL event so Karabiner or CLI can also trigger it reliably: open -g "hammerspoon://aerospace-switcher"
+  hs.urlevent.bind("aerospace-switcher", function()
+    M.toggle()
+  end)
 
   -- Keyboard shortcut to open/close switcher without the mouse: Cmd+Ctrl+Alt+Tab
   if not M.toggleHotkey then
